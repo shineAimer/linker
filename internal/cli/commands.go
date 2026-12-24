@@ -2252,6 +2252,7 @@ func init() {
 			Noun: "sub", Verb: "set", DryRun: true, Aliases: []string{"subscription set"},
 			Summary: "change a subscription: its name, update interval, filter/exclude regexes, renames, flags and User-Agent; nodes renamed keep their place in groups, rules and selections, and a new name is followed by the groups, the current subscription and the overrides that use it",
 			Flags: append(subEditFlags(),
+				FlagSpec{Name: "reset-day", Kind: KindInt, Usage: "monthly billing day for a metered plan, 0 disables automatic reset"},
 				FlagSpec{Name: "new-name", Kind: KindString, Usage: "rename the subscription; groups, the current subscription and overrides that use it follow (--dry-run lists them)"},
 				FlagSpec{Name: "user-agent", Kind: KindString, Usage: `User-Agent sent when downloading it, for providers that answer only some clients ("" for Linker's own)`}),
 			Example: `linker sub set --name airport --exclude "剩余|到期" --rename "^【.*?】=>" --flag; linker sub set --name airport --user-agent "clash-verge/v2.0.0"`,
@@ -2306,6 +2307,8 @@ func init() {
 				{Name: "name", Kind: KindString, Required: true, Usage: "subscription name"},
 				{Name: "url", Kind: KindString, Usage: "subscription URL (base64 links, Clash YAML or sing-box JSON); - reads it from stdin; required unless --url-file"},
 				urlFlags[0],
+				{Name: "metered", Kind: KindBool, Usage: "update the matching budget and its existing first hops only"},
+				{Name: "reset-day", Kind: KindInt, Usage: "monthly billing day, 1-31 (default: no automatic reset)"},
 				{Name: "filter", Kind: KindString, Usage: "keep nodes whose name matches this regex"},
 				{Name: "interval", Kind: KindString, Usage: "auto-update interval, e.g. 12h (default: the provider's suggestion, else 24h; 0 for manual)"},
 				{Name: "group", Kind: KindString, Usage: "add its nodes to this group (created as select)"},
@@ -2319,7 +2322,7 @@ func init() {
 					return nil, err
 				}
 				req := api.SubscriptionAdd{
-					Subscription: profile.Subscription{Name: e.Str("name"), URL: u, Filter: e.Str("filter"), Interval: e.Str("interval"), UserAgent: e.Str("user-agent")},
+					Subscription: profile.Subscription{Metered: e.Bool("metered"), ResetDay: e.Int("reset-day"), Name: e.Str("name"), URL: u, Filter: e.Str("filter"), Interval: e.Str("interval"), UserAgent: e.Str("user-agent")},
 					Group:        e.Str("group"), Update: !e.Bool("no-update"), DryRun: dry(e),
 				}
 				return do[api.Change](ctx, e, http.MethodPost, "/v1/subscriptions/add", req)
@@ -3603,6 +3606,10 @@ func subEditFlags() []FlagSpec {
 // subEdit builds a SubscriptionSet from the flags given.
 func subEdit(e *Env) (api.SubscriptionSet, error) {
 	req := api.SubscriptionSet{Name: e.Str("name")}
+	if e.Has("reset-day") {
+		n := e.Int("reset-day")
+		req.ResetDay = &n
+	}
 	if e.Has("new-name") {
 		n := e.Str("new-name")
 		req.NewName = &n

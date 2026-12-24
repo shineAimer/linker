@@ -886,10 +886,27 @@ are skipped with a budget. TUN and gateway mode are not supported with it.
 The home page shows the estimate and warns at 10% remaining. At the limit
 or on a counter storage error, paid paths stop. The primary remains
 available. Use Calibrate to enter the provider's used GiB or set it to zero
-when the allowance renews. There is no automatic calendar reset. This is
+when the allowance renews. Without a linked plan the meter only resets manually. This is
 a local estimate, not a billing record. It excludes other clients, provider
 multipliers and packet overhead. A failed write can be counted and an
 abrupt stop can lose the latest second of accounting.
+
+### Linked plan
+
+Use the budget row on Home or add a subscription with `metered: true`
+and the budget name. Supply an HTTPS URL privately. Home defaults to a
+six-hour interval, with manual updates also available. The plan updates
+only matching snapshot lines. Other lines, groups and rules remain local.
+A missing line, partial usage, expired plan, incompatible total or invalid
+configuration fails validation and leaves the last accepted cache in use.
+Removing the plan brings back the original snapshot and retains the meter.
+
+A complete provider report includes upload, download and total in bytes.
+The estimate keeps the higher of reported and local use plus traffic
+during refresh. Set `reset_day` only when you know the monthly billing
+day (1–31, local time, clamped to the last day of a short month).
+The first successful sync after that date accepts a lower reading.
+Zero or omitted means manual reset. Expiration never schedules a reset.
 
 ### Windows proxy handover
 

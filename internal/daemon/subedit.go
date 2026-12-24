@@ -34,6 +34,12 @@ func normInterval(iv string) (string, error) {
 
 // edited returns sub with req's changes.
 func edited(sub profile.Subscription, req api.SubscriptionSet) (profile.Subscription, error) {
+	if req.ResetDay != nil {
+		if !sub.Metered || *req.ResetDay < 0 || *req.ResetDay > 31 {
+			return sub, errorf(api.CodeBadRequest, "", "expected a metered plan and a reset day from 0 to 31")
+		}
+		sub.ResetDay = *req.ResetDay
+	}
 	if req.Interval != nil {
 		iv, err := normInterval(*req.Interval)
 		if err != nil {

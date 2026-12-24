@@ -1,3 +1,5 @@
+import { PlanBinding } from "./PlanBinding";
+import { amount } from "./budgetAmount";
 import { useState } from "react";
 import { api, type TrafficBudget } from "../api";
 import { useApp } from "../state";
@@ -6,13 +8,6 @@ import { useT } from "../i18n";
 import { Modal, useToast } from "./ui";
 
 const GiB = 1024 ** 3;
-function amount(n: number) {
-  if (n === 0) return "0";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KiB`;
-  return n < GiB ? `${(n / 1024 ** 2).toFixed(1)} MiB` : `${+(n / GiB).toFixed(3)} GiB`;
-}
-
 export function BudgetBar({ value: b }: { value: TrafficBudget }) {
   const { t } = useT();
   const { status, refresh } = useApp();
@@ -49,6 +44,7 @@ export function BudgetBar({ value: b }: { value: TrafficBudget }) {
       </span>
       {status?.running && route && <span className="ml-auto truncate">{route}</span>}
       <button className="shrink-0 text-accent2 hover:underline" onClick={() => { setInput(""); setEditing(true); }}>{t("meter.edit")}</button>
+      <PlanBinding value={b} />
       {editing && (
         <Modal title={b.name + " · " + t("meter.edit")} onClose={() => setEditing(false)}
           footer={<>

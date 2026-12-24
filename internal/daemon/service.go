@@ -212,6 +212,8 @@ type state struct {
 
 // subCache is the cached content of one subscription.
 type subCache struct {
+	CompletePlan bool           `yaml:"complete_plan,omitempty"`
+	Before       budget.Reading `yaml:"-"`
 	// FoundUA is the User-Agent that got the subscription when Linker's
 	// did not (subscriptionFallbackUAs): saved as the subscription's own.
 	// Not stored in the cache.
@@ -703,7 +705,6 @@ func (s *Service) subURL(name string) string {
 }
 
 func (s *Service) saveSub(name string, c *subCache) error {
-	s.subs[name] = c
 	b, err := yaml.Marshal(c)
 	if err != nil {
 		return err
@@ -711,8 +712,12 @@ func (s *Service) saveSub(name string, c *subCache) error {
 	if err := os.MkdirAll(filepath.Dir(s.subPath(name)), 0o700); err != nil {
 		return err
 	}
+	if err := saveCacheFile(s.subPath(name), b); err != nil {
+		return err
+	}
+	s.subs[name] = c
 	s.updateLogSecrets()
-	return os.WriteFile(s.subPath(name), b, 0o600)
+	return nil
 }
 
 func (s *Service) subNodes(name string) []node.Node { return s.loadSub(name).Nodes }
@@ -1294,6 +1299,7 @@ func (s *Service) Status() api.Status {
 	}
 	if s.prof.TrafficBudget != nil {
 		st.Budget = s.budget.Status(s.prof.TrafficBudget)
+		s.planStatus(st.Budget)
 	}
 	st.RuleData = s.ruleDataState(running)
 	if issue := portIssue(s.lastErr, s.prof); issue != nil {
@@ -2628,6 +2634,14 @@ func (s *Service) AddSubscription(ctx context.Context, req api.SubscriptionAdd) 
 		req.Interval = iv
 	}
 	s.mu.Lock()
+	if err := validatePlan(s.prof, req.Subscription); err != nil {
+		s.mu.Unlock()
+		return api.Change{}, errorf(api.CodeBadRequest, "", "%v", err)
+	}
+	if req.Metered && (req.Group != "" || !req.Update) {
+		s.mu.Unlock()
+		return api.Change{}, errorf(api.CodeBadRequest, "", "metered plans require an immediate update and no group")
+	}
 	for _, sub := range s.prof.Subscriptions {
 		if sub.Name == req.Name {
 			s.mu.Unlock()
@@ -2649,6 +2663,17 @@ func (s *Service) AddSubscription(ctx context.Context, req api.SubscriptionAdd) 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.subURL(req.Name) != "" {
+		return api.Change{}, errorf(api.CodeInvalid, "", "subscription already exists")
+	}
+	if req.Metered && fetched != nil {
+		if err := s.preparePlan(req.Subscription, fetched); err != nil {
+			return api.Change{}, errorf(api.CodeInvalid, "", "%v", err)
+		}
+		if err := s.checkPlanNodes(req.Subscription, fetched, true); err != nil {
+			return api.Change{}, err
+		}
+	}
 	if fetched != nil {
 		if err := s.saveSub(req.Name, fetched); err != nil {
 			return api.Change{}, errorf(api.CodeInternal, "", "%v", err)
@@ -2682,6 +2707,12 @@ func (s *Service) AddSubscription(ctx context.Context, req api.SubscriptionAdd) 
 	before := s.prof
 	ch, err := s.apply(p, req.DryRun, sm)
 	if err == nil && ch.Applied {
+		if req.Metered {
+			if e := s.syncPlan(req.Subscription, fetched); e != nil {
+				return ch, errorf(api.CodeInternal, "", "%v", e)
+			}
+			return ch, nil
+		}
 		if sel := s.autoPick(before, "subscription added"); sel != nil {
 			ch.Selected = sel
 			ch.Summary += fmt.Sprintf("; %s now uses %s", sel.Group, sel.Member)
@@ -2753,14 +2784,19 @@ func subUA(sub profile.Subscription) string {
 var subscriptionFallbackUAs = []string{"clash-verge/v2.0.0", "mihomo/1.19", "ClashMetaForAndroid/2.11", "v2rayN/7.0"}
 
 func (s *Service) fetch(ctx context.Context, sub profile.Subscription) (*subCache, error) {
+	var before budget.Reading
+	if sub.Metered {
+		before = s.budget.Snapshot()
+	}
 	ua := subUA(sub)
-	client := s.http
+	client := planClient(s.http, sub)
 	body, hdr, err := s.downloadHeader(ctx, sub.URL, ua, client)
 	if err != nil && s.core.Running() {
 		// Retry through Linker's own proxy, for providers blocked locally.
 		if host, port, perr := s.listenHostPort(); perr == nil {
 			pu := &url.URL{Scheme: "http", Host: net.JoinHostPort(host, strconv.Itoa(port))}
 			client = &http.Client{Timeout: s.http.Timeout, Transport: &http.Transport{Proxy: http.ProxyURL(pu)}}
+			client = planClient(client, sub)
 			body, hdr, err = s.downloadHeader(ctx, sub.URL, ua, client)
 		}
 	}
@@ -2807,6 +2843,10 @@ func (s *Service) fetch(ctx context.Context, sub profile.Subscription) (*subCach
 		Suggested: parseUpdateInterval(hdr.Get("Profile-Update-Interval"))}
 	if u, ok := parseUserinfo(hdr.Get("Subscription-Userinfo")); ok {
 		c.Usage = &u
+		if sub.Metered {
+			c.CompletePlan = completePlan(hdr.Get("Subscription-Userinfo"))
+			c.Before = before
+		}
 	}
 	return c, nil
 }
@@ -2906,6 +2946,32 @@ func (s *Service) UpdateSubscriptions(ctx context.Context, names []string) ([]ap
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Validate each candidate before replacing its last known good cache.
+	planOnly := len(todo) == 1 && todo[0].Metered
+	unchanged := false
+	for i, sub := range todo {
+		c := fetched[sub.Name]
+		if (sub.Metered || slices.ContainsFunc(s.prof.Subscriptions, func(x profile.Subscription) bool { return x.Metered && x.Name == sub.Name })) && !s.stillCurrent(sub, c) {
+			return nil, errorf(api.CodeInvalid, "", "subscription changed during download")
+		}
+		if !sub.Metered || c == nil {
+			continue
+		}
+		err := s.preparePlan(sub, c)
+		if err == nil {
+			err = s.checkPlanNodes(sub, c, false)
+		}
+		if err != nil {
+			delete(fetched, sub.Name)
+			results[i] = api.SubscriptionUpdateResult{Name: sub.Name, Error: err.Error()}
+			continue
+		}
+		results[i].Nodes = len(c.Nodes)
+		results[i].Skipped = nil
+		if planOnly {
+			unchanged = samePlanNodes(s.loadSub(sub.Name), c)
+		}
+	}
 	// What was gone before, and each subscription's lines before, to tell
 	// which places this update leaves without their line.
 	goneBefore := map[string]bool{}
@@ -2943,6 +3009,14 @@ func (s *Service) UpdateSubscriptions(ctx context.Context, names []string) ([]ap
 			_ = s.saveSub(res.Name, old)
 			s.event("subscription", "%s: update failed (%s); still using its %d cached node(s)", res.Name, res.Error, len(old.Nodes))
 		}
+	}
+	for _, sub := range todo {
+		if err := s.syncPlan(sub, fetched[sub.Name]); err != nil {
+			return results, errorf(api.CodeInternal, "", "%v", err)
+		}
+	}
+	if unchanged && fetched[todo[0].Name].FoundUA == "" {
+		return results, nil
 	}
 	if len(fetched) > 0 {
 		// A subscription that answered only another client's User-Agent

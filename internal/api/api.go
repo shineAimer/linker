@@ -589,6 +589,7 @@ type SubscriptionInfo struct {
 // subscription (lines_from) and overrides scoped to it follow, in the same
 // change (a dry run lists them in Changes).
 type SubscriptionSet struct {
+	ResetDay *int                  `json:"reset_day,omitempty"`
 	Name     string                `json:"name"`
 	NewName  *string               `json:"new_name,omitempty"`
 	Interval *string               `json:"interval,omitempty"`

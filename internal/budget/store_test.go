@@ -78,3 +78,34 @@ func TestBudgetExistingStream(t *testing.T) {
 		t.Fatal("sent after cap")
 	}
 }
+
+func TestReconcileProviderUsage(t *testing.T) {
+	dir := t.TempDir()
+	s := Open(dir)
+	at := time.Date(2026, 1, 31, 15, 0, 0, 0, time.Local)
+	if err := s.Calibrate(90, at); err != nil {
+		t.Fatal(err)
+	}
+	old := s.Snapshot()
+	s.claim(100, 2, true, false)
+	if err := s.Reconcile(5, at.Add(time.Hour), 31, old); err != nil || s.Snapshot().used() != 92 {
+		t.Fatal("stale report", err)
+	}
+	if err := s.Reconcile(95, at.Add(time.Hour), 31, old); err != nil || s.Snapshot().used() != 97 {
+		t.Fatal("in-flight", err)
+	}
+	next := time.Date(2026, 2, 28, 0, 0, 1, 0, time.Local)
+	if err := s.Reconcile(2, next, 0, s.Snapshot()); err != nil || s.Snapshot().used() != 97 {
+		t.Fatal("unknown reset date", err)
+	}
+	if err := s.Reconcile(2, next, 31, s.Snapshot()); err != nil || s.Snapshot().used() != 2 {
+		t.Fatal("short month", err)
+	}
+	if err := s.Reconcile(100, next.Add(time.Hour), 31, old); err != nil || s.Snapshot().used() != 2 {
+		t.Fatal("concurrent fetch", err)
+	}
+	s.Flush()
+	if Open(dir).Snapshot().used() != 2 {
+		t.Fatal("restart")
+	}
+}

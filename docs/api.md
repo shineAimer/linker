@@ -624,7 +624,23 @@ reading and returns the unchanged status.
 CLI equivalents are `linker status --json` and
 `linker traffic calibrate --used-bytes 123` (supports `--dry-run`).
 
-### Windows handover
+### Subscription-backed budgets and Windows handover
+
+For `POST /v1/subscriptions/add` use the exact budget name, `metered: true`,
+an HTTPS URL, `update: true` and no group or name transforms. The ordinary
+interval and manual refresh APIs apply. Add and set accept `reset_day`
+(0 disables monthly resets, 1–31 selects a billing day). A dry run of
+add checks configuration without contacting the provider. CLI examples
+
+```sh
+printf '%s\n' "$SUB_URL" | linker sub add --name Backup --metered --interval 6h --url -
+linker sub set --name Backup --reset-day 15
+linker sub update --name Backup
+```
+
+The budget in status gains `subscription`, `interval`, `reset_day`,
+`provider_used_bytes`, `synced_at` and `sync_failed` when applicable.
+A failed refresh does not advance the last successful reading.
 
 When status reports `reversible_proxy`, `POST /v1/system-proxy` with
 `enabled: true` saves the previous Windows proxy and switches to the running

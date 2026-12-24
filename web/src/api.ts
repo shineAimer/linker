@@ -82,6 +82,12 @@ export interface SystemProxy {
 }
 
 export interface TrafficBudget {
+  subscription?: string;
+  reset_day?: number;
+  interval?: string;
+  provider_used_bytes?: number;
+  synced_at?: string;
+  sync_failed?: boolean;
   name: string;
   limit_bytes: number;
   remaining_bytes: number;
@@ -408,6 +414,7 @@ export interface Subscription {
 
 // SubscriptionSet edits a subscription; omitted fields stay.
 export interface SubscriptionSet {
+  reset_day?: number;
   name: string;
   interval?: string;
   filter?: string;
@@ -1455,7 +1462,7 @@ export const api = {
     if (!s?.url) throw new Error(`no subscription named ${name}`);
     return s.url;
   },
-  addSubscription: (s: { name: string; url: string; filter?: string; interval?: string; group?: string }) =>
+  addSubscription: (s: { name: string; url: string; metered?: boolean; reset_day?: number; filter?: string; interval?: string; group?: string }) =>
     call<Change>("POST", "/v1/subscriptions/add", { ...s, update: true }),
   updateSubscriptions: (names?: string[]) =>
     call<{ name: string; nodes: number; error?: string; error_code?: string; error_args?: Record<string, string> }[]>("POST", "/v1/subscriptions/update", { names }),

@@ -26,6 +26,12 @@ type Reading struct {
 func (r Reading) used() int64 { return r.Baseline + r.Up + r.Down }
 
 type Status struct {
+	Interval     string `json:"interval,omitempty"`
+	Subscription string `json:"subscription,omitempty"`
+	ResetDay     int    `json:"reset_day,omitempty"`
+	ProviderUsed *int64 `json:"provider_used_bytes,omitempty"`
+	SyncedAt     string `json:"synced_at,omitempty"`
+	SyncFailed   bool   `json:"sync_failed,omitempty"`
 	Reading
 	Name         string `json:"name"`
 	Limit        int64  `json:"limit_bytes"`
@@ -158,3 +164,47 @@ func (s *Store) claim(limit int64, n int, up, packet bool) (int, error) {
 	}
 	return n, nil
 }
+
+// period returns the most recent local reset date. Short months use their
+// last day. Expiry is never treated as a reset date.
+func period(at time.Time, day int) time.Time {
+	t := at.Local()
+	start := func(m time.Month) time.Time {
+		last := time.Date(t.Year(), m+1, 0, 0, 0, 0, 0, t.Location()).Day()
+		return time.Date(t.Year(), m, min(day, last), 0, 0, 0, 0, t.Location())
+	}
+	if d := start(t.Month()); !t.Before(d) {
+		return d
+	}
+	return start(t.Month() - 1)
+}
+
+// Reconcile cannot grant extra allowance from a delayed provider report.
+// Only an explicit reset day AND a new provider reading can reopen the cap.
+// Retain traffic recorded during the download and ignore superseded requests.
+func (s *Store) Reconcile(used int64, at time.Time, day int, before Reading) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if day < 0 || day > 31 || used < 0 || used > MaxBytes || at.IsZero() || s.failed {
+		return errors.New("invalid plan reading or meter unavailable")
+	}
+	if !s.r.AsOf.Equal(before.AsOf) || !at.After(s.r.AsOf) {
+		return nil
+	}
+	fresh := day > 0 && before.AsOf.Before(period(at, day))
+	if !fresh && used < before.used() {
+		return nil
+	}
+	r := Reading{Baseline: used, Up: s.r.Up - before.Up, Down: s.r.Down - before.Down, AsOf: at}
+	if r.Up < 0 || r.Down < 0 || r.used() > MaxBytes {
+		return errors.New("invalid in-flight usage")
+	}
+	if err := s.save(r); err != nil {
+		s.failed = true
+		return err
+	}
+	s.r = r
+	return nil
+}
+
+func (s *Store) Snapshot() Reading { s.mu.Lock(); defer s.mu.Unlock(); return s.r }

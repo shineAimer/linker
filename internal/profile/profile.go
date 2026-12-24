@@ -239,8 +239,10 @@ func (e ProxyEntry) Resolve() (node.Node, error) {
 
 // Subscription is a remote list of nodes.
 type Subscription struct {
-	Name string `yaml:"name" json:"name"`
-	URL  string `yaml:"url" json:"url"`
+	Metered  bool   `yaml:"metered,omitempty" json:"metered,omitempty"`
+	ResetDay int    `yaml:"reset_day,omitempty" json:"reset_day,omitempty"`
+	Name     string `yaml:"name" json:"name"`
+	URL      string `yaml:"url" json:"url"`
 	// Interval between automatic updates, e.g. 12h. Empty means manual.
 	Interval string `yaml:"interval,omitempty" json:"interval,omitempty"`
 	// Filter keeps only nodes whose name matches this regular expression.
@@ -749,11 +751,38 @@ func (p *Profile) ResolveWith(subs SubscriptionNodes, countryOf CountryOf) (*Res
 		}
 		names[name] = what
 	}
+	// A metered subscription overlays the named snapshot in place. A
+	// missing cache falls back to the original snapshot without new lines.
+	paid := map[string]node.Node{}
+	bound := false
+	for _, sub := range p.Subscriptions {
+		if !sub.Metered {
+			if sub.ResetDay != 0 {
+				errs = append(errs, errors.New("reset_day requires metered"))
+			}
+			continue
+		}
+		if bound || p.TrafficBudget == nil || p.TrafficBudget.Name != sub.Name || sub.ResetDay < 0 || sub.ResetDay > 31 || !strings.HasPrefix(sub.URL, "https://") || sub.Filter != "" || sub.Exclude != "" || len(sub.Rename) > 0 || sub.Flag {
+			errs = append(errs, errors.New("invalid metered subscription"))
+			continue
+		}
+		bound = true
+		if subs != nil {
+			for _, n := range subs(sub.Name) {
+				if slices.Contains(p.TrafficBudget.Nodes, n.Name) {
+					paid[n.Name] = n
+				}
+			}
+		}
+	}
 	for i, e := range p.Proxies {
 		n, err := e.Resolve()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("proxies[%d]: %w", i, err))
 			continue
+		}
+		if current, ok := paid[n.Name]; ok {
+			n = current
 		}
 		keep, v, changed := nodeOps.apply(&n, "")
 		if !keep {
@@ -809,6 +838,9 @@ func (p *Profile) ResolveWith(subs SubscriptionNodes, countryOf CountryOf) (*Res
 		subNames[s.Name] = true
 		if err := CheckUserAgent(s.UserAgent); err != nil {
 			errs = append(errs, fmt.Errorf("subscription %q: %w", s.Name, err))
+		}
+		if s.Metered {
+			continue
 		}
 		view, err := compileView(s)
 		if err != nil {
