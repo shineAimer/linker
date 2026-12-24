@@ -35,6 +35,7 @@ func boxContext(ctx context.Context, localDNS LocalDNS) context.Context {
 	outbounds := include.OutboundRegistry()
 	outbound.Register[loadBalanceOptions](outbounds, core.TypeLoadBalance, newLoadBalance)
 	outbound.Register[fallbackOptions](outbounds, core.TypeFallback, newFallback)
+	outbound.Register[interfaceOptions](outbounds, core.TypeProxyInterfaces, newInterfaceOutbound)
 	outbound.Register[smartOptions](outbounds, core.TypeSmart, newSmart)
 	outbound.Register[tailscaleDirectOptions](outbounds, core.TypeTailscaleDirect, newTailscaleDirect)
 	dnsTransports := include.DNSTransportRegistry()

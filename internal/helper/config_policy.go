@@ -124,6 +124,7 @@ func helperConfigShape() *configShape {
 	}
 	outbounds := map[string]*configShape{
 		"direct": configObject("type tag detour", nil), "block": configObject("type tag", nil), "dns": configObject("type tag", nil),
+		core.TypeProxyInterfaces: configObject("type tag interfaces resolver", nil),
 		// This adapter can only select a built-in resolver mode. It has no
 		// configurable dialer, executable, or file input.
 		core.TypeTailscaleDirect: configObject("type tag resolve", nil),

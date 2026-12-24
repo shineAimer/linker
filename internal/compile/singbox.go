@@ -381,6 +381,7 @@ func (c *compiler) warn(format string, a ...any) {
 
 func (c *compiler) run() (*Result, error) {
 	r := c.r
+	var firstHops []obj
 	var outbounds, endpoints []any
 	for _, n := range r.Nodes {
 		nc, err := NodeConfig(n)
@@ -401,6 +402,15 @@ func (c *compiler) run() (*Result, error) {
 				nc.Endpoint["detour"] = v
 			default:
 				nc.Outbounds[len(nc.Outbounds)-1]["detour"] = v
+			}
+		}
+		if len(r.ProxyInterfaces) > 0 && r.Chains[n.Name] == "" && !n.MissingCredentials {
+			// Only the outermost transport opens a socket. A via chain
+			// reaches its own first hop through the referenced node.
+			if nc.Endpoint != nil {
+				firstHops = append(firstHops, nc.Endpoint)
+			} else {
+				firstHops = append(firstHops, nc.Outbounds[len(nc.Outbounds)-1])
 			}
 		}
 		if c.proxyServerDNS() {
@@ -434,7 +444,7 @@ func (c *compiler) run() (*Result, error) {
 		outbounds = append(outbounds, c.group(g))
 	}
 	outbounds = append(outbounds, obj{"type": "direct", "tag": profile.PolicyDirect})
-	if c.bindExternalTailscale() {
+	if len(firstHops) > 0 || c.bindExternalTailscale() {
 		used := map[string]bool{}
 		for _, objects := range [][]any{outbounds, endpoints} {
 			for _, object := range objects {
@@ -449,18 +459,32 @@ func (c *compiler) run() (*Result, error) {
 			used[tag] = true
 			return tag
 		}
-		c.tailnetDirectTag = allocate(TagTailscaleDirect)
-		outbounds = append(outbounds, obj{"type": TypeTailscaleDirect, "tag": c.tailnetDirectTag})
-		if r.Mode == profile.ModeRule && hasAddressSensitiveDirect(c.allRules()) {
-			c.deferredDirectTag = allocate(TagTailscaleDirect + "-resolve")
-			outbounds = append(outbounds, obj{"type": TypeTailscaleDirect, "tag": c.deferredDirectTag, "resolve": TailscaleResolveDirect})
-			for _, policy := range r.DNS.Policy {
-				if policy.Server == profile.DNSServerDirect {
-					continue
+		if len(firstHops) > 0 {
+			tag := allocate(core.TypeProxyInterfaces)
+			resolver := TagDNSDirect
+			if c.proxyServerDNS() {
+				resolver = TagDNSProxyServer
+			}
+			outbounds = append(outbounds, obj{"type": core.TypeProxyInterfaces, "tag": tag, "interfaces": r.ProxyInterfaces, "resolver": resolver})
+			for _, hop := range firstHops {
+				delete(hop, "domain_resolver")
+				hop["detour"] = tag
+			}
+		}
+		if c.bindExternalTailscale() {
+			c.tailnetDirectTag = allocate(TagTailscaleDirect)
+			outbounds = append(outbounds, obj{"type": TypeTailscaleDirect, "tag": c.tailnetDirectTag})
+			if r.Mode == profile.ModeRule && hasAddressSensitiveDirect(c.allRules()) {
+				c.deferredDirectTag = allocate(TagTailscaleDirect + "-resolve")
+				outbounds = append(outbounds, obj{"type": TypeTailscaleDirect, "tag": c.deferredDirectTag, "resolve": TailscaleResolveDirect})
+				for _, policy := range r.DNS.Policy {
+					if policy.Server == profile.DNSServerDirect {
+						continue
+					}
+					c.deferredPolicyTag = allocate(TagTailscaleDirect + "-policy")
+					outbounds = append(outbounds, obj{"type": TypeTailscaleDirect, "tag": c.deferredPolicyTag, "resolve": TailscaleResolvePolicy})
+					break
 				}
-				c.deferredPolicyTag = allocate(TagTailscaleDirect + "-policy")
-				outbounds = append(outbounds, obj{"type": TypeTailscaleDirect, "tag": c.deferredPolicyTag, "resolve": TailscaleResolvePolicy})
-				break
 			}
 		}
 	}

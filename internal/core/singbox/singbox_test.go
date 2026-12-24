@@ -72,6 +72,8 @@ func TestCheckDefaultAndRichProfiles(t *testing.T) {
 	}
 
 	checkHelper(res.JSON())
+	bound := compileProfile(t, "mode: rule\nproxy_interfaces: [wired, wifi]\nproxies:\n  - {name: test, type: socks, server: proxy.example, port: 1080}\nrules: [\"MATCH,test\"]\n", compile.Options{})
+	checkHelper(bound)
 	rich := `
 mode: rule
 listen: 127.0.0.1:17890

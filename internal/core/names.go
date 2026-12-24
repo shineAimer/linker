@@ -29,10 +29,11 @@ const (
 
 	// Linker's own sing-box outbound types, which only the embedded core
 	// registers.
-	TypeLoadBalance  = "linker-load-balance"
-	TypeFallback     = "linker-fallback"
-	TypeSmart        = "linker-smart"
-	TypeTailscaleDNS = "linker-tailscale-dns"
+	TypeLoadBalance     = "linker-load-balance"
+	TypeFallback        = "linker-fallback"
+	TypeProxyInterfaces = "linker-proxy-interfaces"
+	TypeSmart           = "linker-smart"
+	TypeTailscaleDNS    = "linker-tailscale-dns"
 	// TypeDNSFallback asks its first server, and its other servers when the
 	// first does not answer in time (core/singbox dnsfallback.go).
 	TypeDNSFallback     = "linker-dns-fallback"

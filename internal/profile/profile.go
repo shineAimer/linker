@@ -143,6 +143,9 @@ type Profile struct {
 	// through (Surge underlying-proxy, Clash dialer-proxy). It applies to
 	// subscription nodes too and survives subscription updates.
 	Via map[string]string `yaml:"via,omitempty" json:"via,omitempty"`
+
+	// ProxyInterfaces restricts first-hop proxy sockets, never DIRECT traffic.
+	ProxyInterfaces []string `yaml:"proxy_interfaces,omitempty" json:"proxy_interfaces,omitempty"`
 	// NetworkPolicies switch mode or lines by network (see NetworkPolicy).
 	NetworkPolicies []NetworkPolicy `yaml:"network_policies,omitempty" json:"network_policies,omitempty"`
 	// Android holds Linker for Android's own settings (per-app VPN).
@@ -690,6 +693,11 @@ func (p *Profile) ResolveWith(subs SubscriptionNodes, countryOf CountryOf) (*Res
 	case ModeRule, ModeGlobal, ModeDirect:
 	default:
 		errs = append(errs, fmt.Errorf("mode %q: want rule, global or direct", p.Mode))
+	}
+	for i, name := range p.ProxyInterfaces {
+		if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\x00\r\n") || slices.Contains(p.ProxyInterfaces[:i], name) {
+			errs = append(errs, fmt.Errorf("invalid or duplicate proxy interface %q", name))
+		}
 	}
 	errs = append(errs, p.checkGateway()...)
 	overrideErrs := p.checkOverrides()
