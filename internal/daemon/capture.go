@@ -74,6 +74,14 @@ func (s *Service) checkSystemProxy(now time.Time) {
 		return
 	}
 	s.forgetSystemProxy()
+	if s.reversible() {
+		// Respect external changes instead of reasserting our proxy.
+		if err := s.sys.Disable(); err == nil {
+			s.st.SystemProxy = false
+			s.saveState()
+		}
+		return
+	}
 	if sp.Enabled {
 		s.st.SystemProxy = false
 		s.saveState()

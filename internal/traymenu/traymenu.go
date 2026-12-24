@@ -230,6 +230,9 @@ func Build(in Input) Model {
 
 	add(sep)
 	sysOn := st.SystemProxy != nil && st.SystemProxy.Enabled
+	if st.ReversibleProxy {
+		sysOn = st.Capture == api.CaptureSystemProxy
+	}
 	add(Item{Kind: Check, Label: t.sysProxy, Checked: sysOn, Action: Action{Kind: ActSystemProxy, On: !sysOn}})
 	add(tunItem(st, t))
 	if st.TUNNeedsAdmin {

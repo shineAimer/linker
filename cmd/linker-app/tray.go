@@ -314,7 +314,7 @@ func (t *tray) run(a traymenu.Action) {
 	switch a.Kind {
 	case traymenu.ActToggleCore:
 		if a.On {
-			_, err = t.svc.Start(api.StartRequest{SystemProxy: true})
+			_, err = t.svc.Start(api.StartRequest{SystemProxy: !t.svc.Status().ReversibleProxy})
 		} else {
 			_, err = t.svc.Stop()
 		}

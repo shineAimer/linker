@@ -890,3 +890,14 @@ when the allowance renews. There is no automatic calendar reset. This is
 a local estimate, not a billing record. It excludes other clients, provider
 multipliers and packet overhead. A failed write can be counted and an
 abrupt stop can lose the latest second of accounting.
+
+### Windows proxy handover
+
+A Windows desktop started with a metered profile runs independently.
+Switch on Home to point the current user's proxy at the running loopback
+listener. Restore returns the saved address and enable flag. Intranet
+exceptions, VPN settings and WinHTTP remain unchanged. An active automatic
+proxy script prevents takeover. The application restores on stop and
+recovers an interrupted switch at next startup. If another application
+changes the address, it keeps control. The previous proxy process must
+still be available for its address to work.

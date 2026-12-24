@@ -7,6 +7,11 @@ import (
 	"github.com/chenhg5/linker/internal/sysproxy"
 )
 
+func (s *Service) reversible() bool {
+	_, ok := s.sys.(*sysproxy.Switch)
+	return ok
+}
+
 // setOSProxy points the OS proxy at Linker, or turns it off. Where macOS
 // lets only an administrator change it (a standard account, or "Require
 // an administrator password to access system-wide settings"), the error
@@ -15,6 +20,9 @@ import (
 func (s *Service) setOSProxy(on bool) error {
 	var err error
 	if on {
+		if s.reversible() && !s.core.Running() {
+			return errors.New("start the proxy core before switching")
+		}
 		host, port, lerr := s.listenHostPort()
 		if lerr != nil {
 			return lerr

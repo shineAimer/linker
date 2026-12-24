@@ -37,7 +37,11 @@ func newHotkeys(app *application.App, svc *daemon.Service, toggleWindow func(), 
 			change, err = svc.SetMode(api.ModeRequest{Mode: strings.TrimPrefix(action, "mode_")})
 		case "system_proxy":
 			st := svc.Status()
-			change, err = svc.SetSystemProxy(api.SystemProxyRequest{Enabled: st.SystemProxy == nil || !st.SystemProxy.Enabled})
+			enabled := st.SystemProxy == nil || !st.SystemProxy.Enabled
+			if st.ReversibleProxy {
+				enabled = st.Capture != api.CaptureSystemProxy
+			}
+			change, err = svc.SetSystemProxy(api.SystemProxyRequest{Enabled: enabled})
 		case "tun":
 			change, err = svc.SetTUN(api.TUNRequest{Enabled: !svc.Status().TUN})
 		case "window":

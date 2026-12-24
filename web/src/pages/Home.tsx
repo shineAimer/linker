@@ -86,7 +86,7 @@ export default function Home() {
     setBusy(true);
     try {
       await api.patchSettings({ [issue.setting]: freeListen });
-      const why = proxyFailure(await api.start(true));
+      const why = proxyFailure(await api.start(!status.reversible_proxy));
       toast.ok(t("home.movedPort", { addr: freeListen }));
       if (why) toast.fail(why);
     } catch (e) {
@@ -113,9 +113,9 @@ export default function Home() {
         await api.setMode(lastMode);
         toast.ok(t("home.resumedToast"));
       } else {
-        const ch = await api.start(true);
+        const ch = await api.start(!status.reversible_proxy);
         if (status.mode === "direct") await api.setMode(lastMode);
-        const proxied = !ch.warnings?.some((w) => w.startsWith("system proxy"));
+        const proxied = !status.reversible_proxy && !ch.warnings?.some((w) => w.startsWith("system proxy"));
         toast.ok(proxied ? t("home.onToast") : t("ov.startedNoProxy", { addr: status.listen }));
         const why = proxyFailure(ch);
         if (why) toast.fail(why);
@@ -679,7 +679,8 @@ function StatusChips({ server }: { server: boolean }) {
   const on = (v: boolean) => (v ? t("home.st.on") : t("home.st.off"));
   const chips: { key: string; label: string; value: string; lit?: boolean; go: () => void }[] = [];
   const sp = status.system_proxy;
-  if (!server && sp) chips.push({ key: "sysproxy", label: t("ov.sysproxy"), value: on(!!sp.enabled && status.running), lit: !!sp.enabled && status.running, go: () => goTo("overview", "sysproxy") });
+  const own = status.reversible_proxy ? status.capture === "system_proxy" : !!sp?.enabled && status.running;
+  if (!server && sp) chips.push({ key: "sysproxy", label: status.reversible_proxy ? t("meter.ownership") : t("ov.sysproxy"), value: on(own), lit: own, go: () => goTo("overview", "sysproxy") });
   if (!server && status.helper !== undefined && status.helper !== "") chips.push({ key: "enhanced", label: t("tun.title"), value: on(!!status.tun), lit: !!status.tun, go: () => goTo("settings", "enhanced") });
   if (settings) {
     const dns = settings.dns_remote.map(dnsHost).filter(Boolean);
@@ -717,12 +718,15 @@ function CaptureNotice() {
   const { t } = useT();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  if (!status || status.capture !== "none" || !status.system_proxy) return null;
+  if (!status || !status.system_proxy) return null;
+  const reversible = status.reversible_proxy;
+  const captured = status.capture === "system_proxy";
+  if (status.capture !== "none" && !(reversible && captured)) return null;
   const fix = async () => {
     setBusy(true);
     try {
-      await api.systemProxy(true);
-      toast.ok(t("home.capture.fixed"));
+      await api.systemProxy(!captured);
+      toast.ok(t(captured ? "meter.restored" : "home.capture.fixed"));
     } catch (e) {
       toast.fail(e);
     } finally {
@@ -730,6 +734,20 @@ function CaptureNotice() {
       refresh();
     }
   };
+  if (reversible) {
+    const sp = status.system_proxy;
+    return (
+      <div className="card flex shrink-0 items-center gap-4 px-5 py-3" role="status" data-proxy-handover>
+        <div className="min-w-0 flex-1">
+          <p className="text-[13px] font-medium">{t(captured ? "meter.active" : "meter.independent")}</p>
+          <p className="mt-1 truncate text-[12px] tabular-nums text-muted">
+            {t("meter.system")}　{sp.enabled ? sp.server : t("meter.off")}{!captured && <>　·　Linker　{status.listen}</>}
+          </p>
+        </div>
+        <button className="btn-ghost shrink-0" disabled={busy} onClick={fix}>{t(captured ? "meter.restore" : "meter.switch")}</button>
+      </div>
+    );
+  }
   return (
     <div className="card flex shrink-0 items-center gap-4 border-l-[3px] border-warn px-5 py-3.5" role="status" data-capture-notice>
       <div className="min-w-0 flex-1">

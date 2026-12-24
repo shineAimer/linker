@@ -628,6 +628,11 @@ func New(cfg Config) (*Service, error) {
 		}
 	}
 	s.prof = p
+	if cfg.SystemProxy == nil && !s.mobile() && !s.server {
+		if sw := sysproxy.NewSwitch(s.home, p.TrafficBudget != nil); sw != nil {
+			s.sys = sw
+		}
+	}
 	s.gatewayOn.Store(p.GatewayOn())
 	s.rev = revision(p)
 	if b, err := os.ReadFile(s.statePath()); err == nil {
@@ -1302,6 +1307,7 @@ func (s *Service) Status() api.Status {
 		}
 	}
 	st.SystemProxy = sp
+	st.ReversibleProxy = s.reversible()
 	st.Groups, _ = s.groupsFrom(running, live, liveErr)
 	st.Nicknames = s.prof.Nicknames
 	st.RouteGroups = routeGroups(s.prof)
@@ -1545,7 +1551,7 @@ func (s *Service) Shutdown() {
 	_, _ = s.Stop()
 	s.mu.Lock()
 	s.st.Running = running
-	s.st.ResumeSystemProxy = running && proxy
+	s.st.ResumeSystemProxy = running && proxy && !s.reversible()
 	s.saveState()
 	s.mu.Unlock()
 }
@@ -1558,6 +1564,18 @@ func (s *Service) Resume() error {
 	// ResumeSystemProxy, and came back on with nothing sending it traffic.
 	want, proxy := s.st.Running, s.st.ResumeSystemProxy || s.st.SystemProxy
 	s.st.ResumeSystemProxy = false
+	if s.reversible() {
+		// A previous session may have ended between writing the checkpoint
+		// and recording ownership. A restart must never claim the OS proxy.
+		proxy = false
+		s.forgetSystemProxy()
+		if err := s.sys.Disable(); err != nil {
+			s.mu.Unlock()
+			return fmt.Errorf("restore the previous proxy: %w", err)
+		}
+		s.st.SystemProxy = false
+		s.saveState()
+	}
 	s.mu.Unlock()
 	var err error
 	if want {
@@ -1579,7 +1597,7 @@ func (s *Service) Resume() error {
 // there and every app is offline: turn the system proxy off, and say so.
 // Callers hold s.mu.
 func (s *Service) repairDeadProxyLocked() {
-	if s.core.Running() || s.mobile() {
+	if s.core.Running() || s.mobile() || s.reversible() {
 		return
 	}
 	host, port, err := s.listenHostPort()

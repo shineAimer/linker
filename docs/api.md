@@ -623,3 +623,10 @@ reading and returns the unchanged status.
 
 CLI equivalents are `linker status --json` and
 `linker traffic calibrate --used-bytes 123` (supports `--dry-run`).
+
+### Windows handover
+
+When status reports `reversible_proxy`, `POST /v1/system-proxy` with
+`enabled: true` saves the previous Windows proxy and switches to the running
+local listener. False restores the previous proxy if Linker owns it.
+Both accept `dry_run`. Check `capture` for actual ownership.

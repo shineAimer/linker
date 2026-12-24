@@ -95,6 +95,7 @@ export interface TrafficBudget {
 }
 
 export interface Status {
+  reversible_proxy?: boolean;
   traffic_budget?: TrafficBudget;
   version: string;
   core: string;
