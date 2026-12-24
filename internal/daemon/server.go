@@ -602,6 +602,13 @@ func routes(s *Service) http.Handler {
 		}
 		return s.SetSettings(req)
 	})
+	h("POST /v1/traffic/baseline", func(r *http.Request) (any, error) {
+		var req api.BudgetReading
+		if err := decode(r, &req); err != nil {
+			return nil, err
+		}
+		return s.SetBudgetReading(req)
+	})
 	h("GET /v1/traffic", func(r *http.Request) (any, error) { return s.Traffic(), nil })
 	h("GET /v1/connections", func(r *http.Request) (any, error) { return s.Connections() })
 	h("GET /v1/requests", func(r *http.Request) (any, error) { return s.Requests(r.URL.Query()) })

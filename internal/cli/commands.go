@@ -24,6 +24,7 @@ import (
 	"github.com/chenhg5/linker/internal/api"
 	"github.com/chenhg5/linker/internal/assistant"
 	"github.com/chenhg5/linker/internal/backup"
+	"github.com/chenhg5/linker/internal/budget"
 	"github.com/chenhg5/linker/internal/client"
 	"github.com/chenhg5/linker/internal/core"
 	"github.com/chenhg5/linker/internal/core/dual"
@@ -1460,6 +1461,17 @@ func init() {
 					Temporary: api.Temporary{For: e.Str("for"), Until: e.Str("until")}})
 			},
 			Human: humanChange,
+		},
+		{
+			Noun: "traffic", Verb: "calibrate", DryRun: true, Summary: "set the local traffic budget baseline in bytes; zero starts a new period",
+			Flags: []FlagSpec{{Name: "used-bytes", Kind: KindString, Required: true, Usage: "confirmed usage in bytes"}},
+			Run: func(ctx context.Context, e *Env) (any, error) {
+				n, err := strconv.ParseInt(e.Str("used-bytes"), 10, 64)
+				if err != nil {
+					return nil, fmt.Errorf("invalid used-bytes: %w", err)
+				}
+				return do[budget.Status](ctx, e, http.MethodPost, "/v1/traffic/baseline", api.BudgetReading{Used: &n, DryRun: dry(e)})
+			},
 		},
 		{
 			Noun: "traffic", Verb: "show", Summary: "current upload/download speed, totals and open connections",
@@ -3042,6 +3054,9 @@ func humanStatus(w io.Writer, v any) {
 		state = "running"
 	}
 	fmt.Fprintf(w, "linker %s · %s %s · core %s\n", s.Version, s.Core, s.CoreVersion, state)
+	if b := s.Budget; b != nil {
+		fmt.Fprintf(w, "%s local estimate: %s remaining of %s, blocked=%t\n", b.Name, bytes(b.Remaining), bytes(b.Limit), b.Blocked)
+	}
 	fmt.Fprintf(w, "mode %s · proxy %s · %d nodes · revision %s\n", s.Mode, s.Listen, s.Nodes, s.Revision)
 	if s.SystemProxy != nil {
 		sp := "off"

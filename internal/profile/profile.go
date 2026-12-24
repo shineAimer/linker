@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/chenhg5/linker/internal/budget"
 	"maps"
 	"os"
 	"path/filepath"
@@ -144,6 +145,8 @@ type Profile struct {
 	// subscription nodes too and survives subscription updates.
 	Via map[string]string `yaml:"via,omitempty" json:"via,omitempty"`
 
+	// TrafficBudget shares a local cap among named first hops.
+	TrafficBudget *budget.Config `yaml:"traffic_budget,omitempty" json:"traffic_budget,omitempty"`
 	// ProxyInterfaces restricts first-hop proxy sockets, never DIRECT traffic.
 	ProxyInterfaces []string `yaml:"proxy_interfaces,omitempty" json:"proxy_interfaces,omitempty"`
 	// NetworkPolicies switch mode or lines by network (see NetworkPolicy).
@@ -321,9 +324,10 @@ type Group struct {
 	Strategy string `yaml:"strategy,omitempty" json:"strategy,omitempty"`
 	// URL, Interval and Tolerance (ms) tune url-test and fallback groups;
 	// URL and Interval also tune load-balance health checks.
-	URL       string `yaml:"url,omitempty" json:"url,omitempty"`
-	Interval  string `yaml:"interval,omitempty" json:"interval,omitempty"`
-	Tolerance int    `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
+	URL         string `yaml:"url,omitempty" json:"url,omitempty"`
+	Interval    string `yaml:"interval,omitempty" json:"interval,omitempty"`
+	Tolerance   int    `yaml:"tolerance,omitempty" json:"tolerance,omitempty"`
+	PrimaryOnly bool   `yaml:"primary_only,omitempty" json:"primary_only,omitempty"`
 	// Timeout (ms) bounds one health check of a fallback or smart group
 	// (default 5000).
 	Timeout int `yaml:"timeout,omitempty" json:"timeout,omitempty"`
@@ -1007,6 +1011,24 @@ func (p *Profile) ResolveWith(subs SubscriptionNodes, countryOf CountryOf) (*Res
 				continue
 			}
 			r.Chains[n] = v
+		}
+	}
+	if b := p.TrafficBudget; b != nil {
+		if len(p.ProxyInterfaces) == 0 || p.TUN || p.GatewayOn() {
+			errs = append(errs, errors.New("traffic_budget requires proxy_interfaces in local proxy mode"))
+		}
+		if strings.TrimSpace(b.Name) == "" || b.Limit <= 0 || b.Limit > budget.MaxBytes || len(b.Nodes) == 0 {
+			errs = append(errs, errors.New("traffic_budget needs a name, positive limit_bytes and first-hop nodes"))
+		}
+		for i, name := range b.Nodes {
+			if !nodeNames[name] || r.Chains[name] != "" || slices.Contains(b.Nodes[:i], name) {
+				errs = append(errs, fmt.Errorf("invalid metered first hop %q", name))
+			}
+		}
+	}
+	for _, g := range r.Groups {
+		if g.PrimaryOnly && (g.Type != GroupFallback || len(g.Members) != 2) {
+			errs = append(errs, fmt.Errorf("group %q: primary_only requires a two-member fallback", g.Name))
 		}
 	}
 	if err := checkCycles(r.Groups, r.Chains); err != nil {

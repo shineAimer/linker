@@ -81,7 +81,21 @@ export interface SystemProxy {
   server?: string;
 }
 
+export interface TrafficBudget {
+  name: string;
+  limit_bytes: number;
+  remaining_bytes: number;
+  uploaded_bytes: number;
+  downloaded_bytes: number;
+  baseline_bytes: number;
+  baseline_at: string;
+  blocked: boolean;
+  warning: boolean;
+  storage_error?: boolean;
+}
+
 export interface Status {
+  traffic_budget?: TrafficBudget;
   version: string;
   core: string;
   core_version: string;
@@ -1289,6 +1303,7 @@ export const api = {
   pendingLink: () => call<PendingLink | undefined>("GET", "/v1/app/action", undefined, 3000),
   answerLink: (id: string, allow: boolean, remember: boolean) =>
     call<{ done: boolean; change?: Change }>("POST", `/v1/app/action/${encodeURIComponent(id)}`, { allow, remember }),
+  setBudget: (used_bytes: number) => call<TrafficBudget>("POST", "/v1/traffic/baseline", { used_bytes }),
   traffic: () => call<Traffic>("GET", "/v1/traffic"),
   checkSites: () => call<SiteResult[]>("POST", "/v1/check", {}),
   apps: () => call<{ apps: AppInfo[]; magpie?: Magpie }>("GET", "/v1/apps"),

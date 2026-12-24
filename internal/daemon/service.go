@@ -34,6 +34,7 @@ import (
 	"github.com/chenhg5/linker/internal/api"
 	"github.com/chenhg5/linker/internal/appicon"
 	"github.com/chenhg5/linker/internal/assistant"
+	"github.com/chenhg5/linker/internal/budget"
 	"github.com/chenhg5/linker/internal/compile"
 	"github.com/chenhg5/linker/internal/core"
 	"github.com/chenhg5/linker/internal/core/dual"
@@ -238,6 +239,7 @@ type subCache struct {
 
 // Service implements the daemon's operations. It is safe for concurrent use.
 type Service struct {
+	budget *budget.Store
 	// modeRun lets one SetMode apply at a time, outside mu; modeSeq
 	// numbers the requests, so one replaced while waiting is skipped.
 	modeRun sync.Mutex
@@ -530,6 +532,10 @@ func New(cfg Config) (*Service, error) {
 	s := &Service{collectNetwork: cfg.NetworkAudit, home: cfg.Home, appExe: cfg.AppExe, installHelper: cfg.InstallHelper, helperReg: cfg.HelperRegistration, helperApprove: cfg.OpenHelperApproval, helperSetup: cfg.HelperSetup, installUpdate: cfg.InstallUpdate,
 		noUpdates: cfg.NoUpdates, server: cfg.Server, updateAPI: cfg.UpdateAPI, core: cfg.Core, sys: cfg.SystemProxy, http: cfg.HTTPClient, subs: map[string]*subCache{}, logs: newLogRing(),
 		secrets: cfg.Secrets}
+	s.budget = budget.Open(cfg.Home)
+	if bc, ok := cfg.Core.(interface{ SetBudget(*budget.Store) }); ok {
+		bc.SetBudget(s.budget)
+	}
 	if cfg.ClaudeCode != "" {
 		path := cfg.ClaudeCode
 		s.claudeOverride = func() string { return path }
@@ -1281,6 +1287,9 @@ func (s *Service) Status() api.Status {
 		NetworkPolicy: s.netOv.policy,
 		Revision:      s.rev, LastError: s.lastErr, Warnings: s.warnings, StartIssue: s.currentStartIssue(running),
 	}
+	if s.prof.TrafficBudget != nil {
+		st.Budget = s.budget.Status(s.prof.TrafficBudget)
+	}
 	st.RuleData = s.ruleDataState(running)
 	if issue := portIssue(s.lastErr, s.prof); issue != nil {
 		st.LastErrorCode, st.LastErrorArgs = api.ReasonPortBusy, map[string]string{"addr": issue.Listen}
@@ -1317,6 +1326,23 @@ func (s *Service) Status() api.Status {
 		st.HelperSetup = &hs
 	}
 	return st
+}
+
+// SetBudgetReading starts local accounting from a user-confirmed baseline.
+func (s *Service) SetBudgetReading(req api.BudgetReading) (*budget.Status, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg := s.prof.TrafficBudget
+	if cfg == nil || req.Used == nil || *req.Used < 0 || *req.Used > cfg.Limit {
+		return nil, errorf(api.CodeBadRequest, "supply used_bytes within the configured allowance", "invalid budget or reading")
+	}
+	if req.DryRun {
+		return s.budget.Status(cfg), nil
+	}
+	if err := s.budget.Calibrate(*req.Used, time.Now()); err != nil {
+		return nil, err
+	}
+	return s.budget.Status(cfg), nil
 }
 
 // Start starts (or restarts) the core, optionally turning the system proxy on.
@@ -1486,6 +1512,9 @@ func (s *Service) stopCoreLocked() (proxyOff bool, perr, err error) {
 
 // Shutdown is Stop without forgetting that the core should run next time.
 func (s *Service) Shutdown() {
+	if s.budget != nil {
+		defer s.budget.Flush()
+	}
 	// First the background work, so nothing writes into the home folder
 	// after Shutdown returns.
 	s.stopBackground()

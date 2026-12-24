@@ -605,3 +605,21 @@ uses the existing Surge/Clash import transaction and its automatic recovery poin
 
 MCP: `detect_profiles`, then `migrate_profile {id, dry_run: true}` and
 `migrate_profile {id, preview_id}`. No migration request contains source credentials.
+
+## Local traffic budget
+
+`GET /v1/status` includes `traffic_budget` for configured local profiles.
+The object contains `name`, `limit_bytes`, `baseline_bytes`, `baseline_at`,
+`uploaded_bytes`, `downloaded_bytes`, `remaining_bytes`, `warning`,
+`blocked`, and an optional `storage_error`. The baseline is an external
+reading. Upload and download totals are local since calibration.
+
+`POST /v1/traffic/baseline` accepts `{"used_bytes":123,"dry_run":false}`.
+Use the provider's total bytes used, including other clients. The value
+must be between zero and the configured limit. A successful calibration
+replaces the baseline and clears both local counters. An explicit zero
+starts a new period. Returns the budget status. A dry run validates the
+reading and returns the unchanged status.
+
+CLI equivalents are `linker status --json` and
+`linker traffic calibrate --used-bytes 123` (supports `--dry-run`).

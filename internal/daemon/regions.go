@@ -221,6 +221,12 @@ func (s *Service) reloadIfCountriesMoved(before, after map[string]api.Region) {
 
 // locateInBackground runs after the core starts, so locations fill in by themselves.
 func (s *Service) locateInBackground() {
+	// Automatic geolocation also dials chained nodes. Keep it manual for
+	// metered profiles so starting or reloading never wakes paid standbys.
+	// Both callers hold s.mu.
+	if s.prof.TrafficBudget != nil {
+		return
+	}
 	s.goBackground(context.Background(), func(ctx context.Context) {
 		ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		defer cancel()

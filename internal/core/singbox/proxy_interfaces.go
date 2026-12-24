@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/chenhg5/linker/internal/budget"
+	"github.com/sagernet/sing/service"
 	"net"
 	"strings"
 
@@ -18,6 +20,7 @@ import (
 )
 
 type interfaceOptions struct {
+	Limit      int64    `json:"limit_bytes,omitempty"`
 	Interfaces []string `json:"interfaces"`
 	Resolver   string   `json:"resolver,omitempty"`
 }
@@ -28,12 +31,16 @@ type boundPath struct {
 }
 
 type interfaceOutbound struct {
+	meter *budget.Store
+	limit int64
 	outbound.Adapter
 	paths []boundPath
 }
 
 func newInterfaceOutbound(ctx context.Context, _ adapter.Router, _ log.ContextLogger, tag string, options interfaceOptions) (adapter.Outbound, error) {
 	out := &interfaceOutbound{Adapter: outbound.NewAdapter(core.TypeProxyInterfaces, tag, []string{N.NetworkTCP, N.NetworkUDP}, nil)}
+	out.limit = options.Limit
+	out.meter = service.FromContext[*budget.Store](ctx)
 	if len(options.Interfaces) == 0 {
 		return nil, errors.New("missing proxy interfaces")
 	}
@@ -80,9 +87,23 @@ func tryBound[T any](ctx context.Context, paths []boundPath, lookup func(string)
 }
 
 func (o *interfaceOutbound) DialContext(ctx context.Context, network string, dest M.Socksaddr) (net.Conn, error) {
-	return tryBound(ctx, o.paths, net.InterfaceByName, func(d N.Dialer) (net.Conn, error) { return d.DialContext(ctx, network, dest) })
+	if o.limit > 0 && !o.meter.Available(o.limit) {
+		return nil, budget.ErrLimit
+	}
+	conn, err := tryBound(ctx, o.paths, net.InterfaceByName, func(d N.Dialer) (net.Conn, error) { return d.DialContext(ctx, network, dest) })
+	if err == nil && o.limit > 0 {
+		return o.meter.Stream(conn, o.limit, N.NetworkName(network) == N.NetworkUDP), nil
+	}
+	return conn, err
 }
 
 func (o *interfaceOutbound) ListenPacket(ctx context.Context, dest M.Socksaddr) (net.PacketConn, error) {
-	return tryBound(ctx, o.paths, net.InterfaceByName, func(d N.Dialer) (net.PacketConn, error) { return d.ListenPacket(ctx, dest) })
+	if o.limit > 0 && !o.meter.Available(o.limit) {
+		return nil, budget.ErrLimit
+	}
+	conn, err := tryBound(ctx, o.paths, net.InterfaceByName, func(d N.Dialer) (net.PacketConn, error) { return d.ListenPacket(ctx, dest) })
+	if err == nil && o.limit > 0 {
+		return o.meter.Packet(conn, o.limit), nil
+	}
+	return conn, err
 }

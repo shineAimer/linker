@@ -3,6 +3,7 @@ package singbox
 import (
 	"context"
 	"fmt"
+	"github.com/chenhg5/linker/internal/budget"
 	"github.com/chenhg5/linker/internal/core"
 	"net"
 	"slices"
@@ -25,9 +26,11 @@ import (
 // the first member, in order, that is up; when it fails the next takes
 // over, and when an earlier one recovers it takes over again.
 type fallbackOptions struct {
-	Outbounds []string           `json:"outbounds"`
-	URL       string             `json:"url,omitempty"`
-	Interval  badoption.Duration `json:"interval,omitempty"`
+	PrimaryOnly bool               `json:"primary_only,omitempty"`
+	BackupLimit int64              `json:"backup_limit,omitempty"`
+	Outbounds   []string           `json:"outbounds"`
+	URL         string             `json:"url,omitempty"`
+	Interval    badoption.Duration `json:"interval,omitempty"`
 	// Timeout is how long one health check may take.
 	Timeout badoption.Duration `json:"timeout,omitempty"`
 }
@@ -56,6 +59,9 @@ type memberHealth struct {
 // sees every connection and can count failures; Core.Groups lists it as a
 // group all the same.
 type fallback struct {
+	primaryOnly bool
+	meter       *budget.Store
+	backupLimit int64
 	outbound.Adapter
 	ctx      context.Context
 	manager  adapter.OutboundManager
@@ -85,7 +91,11 @@ func newFallback(ctx context.Context, _ adapter.Router, logger log.ContextLogger
 			return nil, E.New("duplicate tag: ", t)
 		}
 	}
+	if opt.PrimaryOnly && len(opt.Outbounds) != 2 {
+		return nil, E.New("primary_only requires two members")
+	}
 	f := &fallback{
+		primaryOnly: opt.PrimaryOnly, backupLimit: opt.BackupLimit, meter: service.FromContext[*budget.Store](ctx),
 		Adapter:  outbound.NewAdapter(core.TypeFallback, tag, []string{N.NetworkTCP, N.NetworkUDP}, opt.Outbounds),
 		ctx:      ctx,
 		manager:  service.FromContext[adapter.OutboundManager](ctx),
@@ -164,7 +174,8 @@ func (f *fallback) poke() {
 	}
 }
 
-// check tests every member concurrently.
+// A metered standby is never probed by the periodic health loop.
+// Confirm a failed primary check before allowing paid traffic.
 func (f *fallback) check(ctx context.Context) {
 	f.mu.Lock()
 	if f.checking {
@@ -180,12 +191,20 @@ func (f *fallback) check(ctx context.Context) {
 	}()
 	var wg sync.WaitGroup
 	for i, ob := range f.members {
+		if f.primaryOnly && i != 0 {
+			break
+		}
 		wg.Add(1)
 		go func(i int, ob adapter.Outbound) {
 			defer wg.Done()
 			tctx, cancel := context.WithTimeout(ctx, f.timeout)
 			defer cancel()
 			ms, err := urltest.URLTest(tctx, f.link, ob)
+			if err != nil && f.primaryOnly && ctx.Err() == nil {
+				retry, stop := context.WithTimeout(ctx, f.timeout)
+				ms, err = urltest.URLTest(retry, f.link, ob)
+				stop()
+			}
 			if ctx.Err() != nil {
 				return
 			}
@@ -227,6 +246,9 @@ func shortErr(err error) string {
 func (f *fallback) pickLocked(network string) int {
 	best := -1
 	for i, ob := range f.members {
+		if f.primaryOnly && i > 0 && f.backupLimit > 0 && !f.meter.Available(f.backupLimit) {
+			continue
+		}
 		if !slicesContains(ob.Network(), network) {
 			continue
 		}
@@ -276,14 +298,23 @@ func (f *fallback) result(ctx context.Context, i int, network string, err error)
 	}
 	f.logger.ErrorContext(ctx, err)
 	h.failures++
-	if h.failures >= fallbackMaxFailures && (h.up || !h.tested) {
+	threshold := fallbackMaxFailures
+	if f.primaryOnly {
+		threshold = 1
+	}
+	if h.failures >= threshold && (h.up || !h.tested) {
 		h.up, h.tested = false, true
 		h.downAt = time.Now()
 		h.reason = fmt.Sprintf("%d connection failures in a row: %s", h.failures, shortErr(err))
 		if f.history != nil {
 			f.history.DeleteURLTestHistory(group.RealTag(f.members[i], network))
 		}
-		f.poke() // see whether it is really down, and who else is up
+		if f.primaryOnly && i == 1 {
+			// Only the primary is probed. Allow a later standby dial to retry.
+			h.tested = false
+			h.reason = ""
+		}
+		f.poke()
 	}
 }
 
@@ -339,6 +370,12 @@ func (f *fallback) DialContext(ctx context.Context, network string, dest M.Socks
 	}
 	conn, err := ob.DialContext(ctx, network, dest)
 	f.result(ctx, i, nw, err)
+	if err != nil && f.primaryOnly && i == 0 && ctx.Err() == nil {
+		if j, backup := f.use(nw); j == 1 {
+			conn, err = backup.DialContext(ctx, network, dest)
+			f.result(ctx, j, nw, err)
+		}
+	}
 	return conn, err
 }
 
@@ -350,5 +387,11 @@ func (f *fallback) ListenPacket(ctx context.Context, dest M.Socksaddr) (net.Pack
 	}
 	conn, err := ob.ListenPacket(ctx, dest)
 	f.result(ctx, i, N.NetworkUDP, err)
+	if err != nil && f.primaryOnly && i == 0 && ctx.Err() == nil {
+		if j, backup := f.use(N.NetworkUDP); j == 1 {
+			conn, err = backup.ListenPacket(ctx, dest)
+			f.result(ctx, j, N.NetworkUDP, err)
+		}
+	}
 	return conn, err
 }

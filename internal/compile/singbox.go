@@ -381,7 +381,7 @@ func (c *compiler) warn(format string, a ...any) {
 
 func (c *compiler) run() (*Result, error) {
 	r := c.r
-	var firstHops []obj
+	var firstHops, meteredHops []obj
 	var outbounds, endpoints []any
 	for _, n := range r.Nodes {
 		nc, err := NodeConfig(n)
@@ -407,10 +407,14 @@ func (c *compiler) run() (*Result, error) {
 		if len(r.ProxyInterfaces) > 0 && r.Chains[n.Name] == "" && !n.MissingCredentials {
 			// Only the outermost transport opens a socket. A via chain
 			// reaches its own first hop through the referenced node.
-			if nc.Endpoint != nil {
-				firstHops = append(firstHops, nc.Endpoint)
+			hop := nc.Endpoint
+			if hop == nil {
+				hop = nc.Outbounds[len(nc.Outbounds)-1]
+			}
+			if b := r.TrafficBudget; b != nil && slices.Contains(b.Nodes, n.Name) {
+				meteredHops = append(meteredHops, hop)
 			} else {
-				firstHops = append(firstHops, nc.Outbounds[len(nc.Outbounds)-1])
+				firstHops = append(firstHops, hop)
 			}
 		}
 		if c.proxyServerDNS() {
@@ -444,7 +448,7 @@ func (c *compiler) run() (*Result, error) {
 		outbounds = append(outbounds, c.group(g))
 	}
 	outbounds = append(outbounds, obj{"type": "direct", "tag": profile.PolicyDirect})
-	if len(firstHops) > 0 || c.bindExternalTailscale() {
+	if len(firstHops)+len(meteredHops) > 0 || c.bindExternalTailscale() {
 		used := map[string]bool{}
 		for _, objects := range [][]any{outbounds, endpoints} {
 			for _, object := range objects {
@@ -459,17 +463,28 @@ func (c *compiler) run() (*Result, error) {
 			used[tag] = true
 			return tag
 		}
-		if len(firstHops) > 0 {
+		bind := func(hops []obj, limit int64) {
+			if len(hops) == 0 {
+				return
+			}
 			tag := allocate(core.TypeProxyInterfaces)
 			resolver := TagDNSDirect
 			if c.proxyServerDNS() {
 				resolver = TagDNSProxyServer
 			}
-			outbounds = append(outbounds, obj{"type": core.TypeProxyInterfaces, "tag": tag, "interfaces": r.ProxyInterfaces, "resolver": resolver})
-			for _, hop := range firstHops {
+			path := obj{"type": core.TypeProxyInterfaces, "tag": tag, "interfaces": r.ProxyInterfaces, "resolver": resolver}
+			if limit > 0 {
+				path["limit_bytes"] = limit
+			}
+			outbounds = append(outbounds, path)
+			for _, hop := range hops {
 				delete(hop, "domain_resolver")
 				hop["detour"] = tag
 			}
+		}
+		bind(firstHops, 0)
+		if len(meteredHops) > 0 {
+			bind(meteredHops, r.TrafficBudget.Limit)
 		}
 		if c.bindExternalTailscale() {
 			c.tailnetDirectTag = allocate(TagTailscaleDirect)
@@ -743,6 +758,12 @@ func (c *compiler) group(g profile.ResolvedGroup) obj {
 	case profile.GroupFallback:
 		if !c.opt.NoLinkerGroups {
 			o := obj{"type": TypeFallback, "tag": g.Name, "outbounds": g.Members, "url": firstNonEmpty(g.URL, c.r.TestURL)}
+			if g.PrimaryOnly {
+				o["primary_only"] = true
+				if b := c.r.TrafficBudget; b != nil {
+					o["backup_limit"] = b.Limit
+				}
+			}
 			if g.Interval != "" {
 				o["interval"] = g.Interval
 			}

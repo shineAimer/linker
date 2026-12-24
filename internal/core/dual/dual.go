@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/chenhg5/linker/internal/budget"
 	"io/fs"
 	"log"
 	"net"
@@ -40,6 +41,12 @@ type Core struct {
 	sink     func(core.LogLine)
 	polling  bool   // pollLogs runs
 	logLevel string // asked of the helper's log ("" until set: all it keeps)
+}
+
+func (d *Core) SetBudget(b *budget.Store) {
+	if c, ok := d.Local.(interface{ SetBudget(*budget.Store) }); ok {
+		c.SetBudget(b)
+	}
 }
 
 // New returns a Core that starts in normal (local) mode.

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/chenhg5/linker/internal/backup"
+	"github.com/chenhg5/linker/internal/budget"
 	"github.com/chenhg5/linker/internal/core"
 	"github.com/chenhg5/linker/internal/migration"
 	"github.com/chenhg5/linker/internal/netaudit"
@@ -55,8 +56,15 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
+// BudgetReading calibrates a local estimate. An explicit zero is a reset.
+type BudgetReading struct {
+	Used   *int64 `json:"used_bytes"`
+	DryRun bool   `json:"dry_run,omitempty"`
+}
+
 // Status is GET /v1/status.
 type Status struct {
+	Budget      *budget.Status   `json:"traffic_budget,omitempty"`
 	Version     string           `json:"version"`
 	Core        string           `json:"core"`
 	CoreVersion string           `json:"core_version"`

@@ -73,6 +73,19 @@ func TestCheckDefaultAndRichProfiles(t *testing.T) {
 
 	checkHelper(res.JSON())
 	bound := compileProfile(t, "mode: rule\nproxy_interfaces: [wired, wifi]\nproxies:\n  - {name: test, type: socks, server: proxy.example, port: 1080}\nrules: [\"MATCH,test\"]\n", compile.Options{})
+	metered := compileProfile(t, `mode: rule
+proxy_interfaces: [wired]
+traffic_budget: {name: trial, limit_bytes: 1200, nodes: [metered]}
+proxies:
+  - {name: cheap, type: socks, server: 127.0.0.1, port: 1080}
+  - {name: metered, type: socks, server: 127.0.0.1, port: 1081}
+  - {name: backup, type: socks, server: 127.0.0.1, port: 1082}
+via: {backup: metered}
+groups:
+  - {name: lowcost, type: fallback, primary_only: true, proxies: [cheap, backup]}
+rules: ["MATCH,lowcost"]
+`, compile.Options{})
+	checkHelper(metered)
 	checkHelper(bound)
 	rich := `
 mode: rule

@@ -97,7 +97,8 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const wasRunning = useRef(false);
   useEffect(() => {
     const running = !!status?.running;
-    if (running && !wasRunning.current) {
+    // Metered profiles should never dial paid nodes to populate badges.
+    if (running && !wasRunning.current && !status?.traffic_budget) {
       const names = new Set<string>();
       for (const g of status?.groups ?? []) for (const m of g.members) if (m !== "DIRECT" && m !== "REJECT") names.add(m);
       loadCached()
@@ -109,7 +110,7 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
         .catch(() => {});
     }
     wasRunning.current = running;
-  }, [status?.running, status?.groups, runTest, loadCached]);
+  }, [status?.running, status?.groups, status?.traffic_budget, runTest, loadCached]);
 
   return (
     <Ctx.Provider value={{ status, traffic, regions: regions ?? {}, offline, down, refresh: reload, delays, testing, runTest }}>{children}</Ctx.Provider>

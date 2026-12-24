@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/chenhg5/linker/internal/budget"
 	"maps"
 
 	"github.com/sagernet/sing-box/common/trafficcontrol"
@@ -31,10 +32,14 @@ import (
 	"github.com/chenhg5/linker/internal/neighbor"
 )
 
+// SetBudget installs the shared store before the first configuration check.
+func (c *Core) SetBudget(b *budget.Store) { c.budget = b }
+
 // Core runs sing-box in-process.
 type Core struct {
-	mu  sync.Mutex
-	box *box.Box
+	budget *budget.Store
+	mu     sync.Mutex
+	box    *box.Box
 	// pending is the box CheckRules built last, for Start (prepared).
 	pmu     sync.Mutex
 	pending *prepared
@@ -242,6 +247,9 @@ func discard(ctx context.Context, b *box.Box, cancel context.CancelFunc) error {
 func (c *Core) baseContext() context.Context {
 	local, _ := c.platform.(LocalDNS)
 	ctx := boxContext(context.Background(), local)
+	if c.budget != nil {
+		ctx = service.ContextWith[*budget.Store](ctx, c.budget)
+	}
 	if c.platform != nil {
 		ctx = service.ContextWith[adapter.PlatformInterface](ctx, c.platform)
 	}

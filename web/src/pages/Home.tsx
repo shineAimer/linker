@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { BudgetBar } from "../components/BudgetBar";
 import { PlanBar, urgent } from "../components/SubPlan";
 import { ArrowDown, ArrowUp, ChevronRight, ClipboardPaste, Eye, EyeOff, FileCode2, Loader2, Power, RefreshCw, Rss, Stethoscope } from "lucide-react";
 import { api, proxyFailure, type Diagnosis, type Probe } from "../api";
@@ -278,7 +279,7 @@ export default function Home() {
             </div>
           </div>
           <div className="mt-3">
-            <Spark history={on ? traffic?.history ?? [] : []} height={56} id="home-spark" />
+            <Spark history={on ? traffic?.history ?? [] : []} height={status.traffic_budget ? 30 : 56} id="home-spark" />
             <div className="flex items-start justify-between gap-3 text-[10.5px] text-muted">
               <StatusChips server={server} />
               <div className="flex shrink-0 items-center gap-3 pt-0.5">
@@ -289,6 +290,7 @@ export default function Home() {
               </div>
             </div>
           </div>
+          {status.traffic_budget && <BudgetBar value={status.traffic_budget} />}
         </section>
 
         {/* Location, mode, network check */}

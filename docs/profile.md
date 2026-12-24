@@ -851,3 +851,42 @@ without paths, node records, passwords or subscription addresses.
 ## Exact site names
 
 With `route_site`, `exact: true` preserves the full hostname, including a leading `www.` on a URL. A suffix route continues to normalize `www.example.org` to `example.org`.
+
+## Metered standby
+
+A local proxy profile can restrict the first hop to specific interfaces and
+count selected hops against one shared allowance. In the example below,
+`entry` is the paid first hop to `relay`. All three nodes must already exist.
+
+```yaml
+proxy_interfaces: [Ethernet, Wi-Fi]
+traffic_budget:
+  name: Backup
+  limit_bytes: 21474836480
+  nodes: [entry]
+via: {relay: entry}
+groups:
+  - {name: Daily, type: fallback, primary_only: true, proxies: [primary, relay], interval: 1m, timeout: 5000}
+rules: ["MATCH,Daily"]
+```
+
+Use `primary_only` with two fallback members, free first and metered second.
+An outbound dial failure allows a retry on the standby. Scheduled checks
+probe the primary only and confirm a failure with a second check. Recovery
+returns new connections to the primary. Open streams stay on their existing
+route until closed or the cap is reached. A site error after a successful
+dial is not replayed. The ordinary fallback policy is unchanged.
+
+The meter is shared within the Linker home and survives profile reloads.
+It counts bytes at the proxy transport, including handshakes. List paid
+first hops, not the later servers reached through them. Manual tests through
+paid nodes count too. Automatic geolocation and the startup badge test
+are skipped with a budget. TUN and gateway mode are not supported with it.
+
+The home page shows the estimate and warns at 10% remaining. At the limit
+or on a counter storage error, paid paths stop. The primary remains
+available. Use Calibrate to enter the provider's used GiB or set it to zero
+when the allowance renews. There is no automatic calendar reset. This is
+a local estimate, not a billing record. It excludes other clients, provider
+multipliers and packet overhead. A failed write can be counted and an
+abrupt stop can lose the latest second of accounting.

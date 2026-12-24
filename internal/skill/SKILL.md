@@ -24,6 +24,7 @@ a group): follow the suggestion. MCP tools report the same as an error result.
 | What | CLI | MCP |
 |---|---|---|
 | On/off, mode, proxy address, groups and what each uses | `linker status` (`--brief`: no member lists, for thousands of lines) | `status` (`brief`) |
+| Local metered balance and confirmed usage | `linker status` and `linker traffic calibrate --used-bytes N` (zero resets) | `status` |
 | Speed, totals, open connections | `linker traffic show` | `traffic` |
 | Live connections: host, app, rule, route | `linker conn list` | `list_connections` |
 | Request history (also closed), by app/host/route | `linker request list --app Chrome` | `list_requests` |
