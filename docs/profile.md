@@ -847,3 +847,7 @@ Detection reads at most 256 candidates and rejects files over 8 MiB, special fil
 index traversal and symlinks escaping a source root. Undownloaded iCloud files are
 listed without reading their contents. Metadata APIs return counts and reasons,
 without paths, node records, passwords or subscription addresses.
+
+## Exact site names
+
+With `route_site`, `exact: true` preserves the full hostname, including a leading `www.` on a URL. A suffix route continues to normalize `www.example.org` to `example.org`.

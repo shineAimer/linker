@@ -206,6 +206,10 @@ func beforeMatch(rules []string, i int) int {
 // NormalizeDomain turns "https://www.openai.com/x", "*.openai.com" or
 // "OpenAI.com" into "openai.com".
 func NormalizeDomain(in string) (string, error) {
+	return normalizeSiteDomain(in, false)
+}
+
+func normalizeSiteDomain(in string, exact bool) (string, error) {
 	d := strings.TrimSpace(in)
 	if strings.Contains(d, "://") {
 		u, err := url.Parse(d)
@@ -217,8 +221,12 @@ func NormalizeDomain(in string) (string, error) {
 		d = d[:i]
 	}
 	d = strings.ToLower(strings.TrimSuffix(d, "."))
-	for _, p := range []string{"*.", "+.", ".", "www."} {
+	for _, p := range []string{"*.", "+.", "."} {
 		d = strings.TrimPrefix(d, p)
+	}
+	// The www label is part of the host in an exact DOMAIN rule.
+	if !exact {
+		d = strings.TrimPrefix(d, "www.")
 	}
 	if h, _, err := net.SplitHostPort(d); err == nil {
 		d = h
@@ -249,7 +257,7 @@ func (s *Service) RouteSite(req api.SiteRouteRequest) (api.Change, error) {
 	domain := ""
 	if req.Domain != "" {
 		var err error
-		if domain, err = NormalizeDomain(req.Domain); err != nil {
+		if domain, err = normalizeSiteDomain(req.Domain, req.Exact); err != nil {
 			return api.Change{}, err
 		}
 	}

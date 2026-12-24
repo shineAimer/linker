@@ -134,6 +134,26 @@ func TestSiteRoutes(t *testing.T) {
 	}
 }
 
+func TestSiteExactWWW(t *testing.T) {
+	s := siteService(t)
+	apply := func(domain, via string, exact bool) {
+		t.Helper()
+		if _, err := s.RouteSite(api.SiteRouteRequest{Domain: domain, Via: via, Exact: exact}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apply("www.example.org", "proxy", false)
+	before := slices.Clone(s.prof.Rules)
+	apply("https://WWW.Example.org:443/a", "direct", true)
+	if s.prof.Rules[1] != "DOMAIN,www.example.org,DIRECT" || !slices.Equal(s.prof.Rules[2:], before[1:]) {
+		t.Fatalf("expected the exact host before the original suffix: %v", s.prof.Rules)
+	}
+	apply("www.example.org", "off", true)
+	if !slices.Equal(before, s.prof.Rules) {
+		t.Fatalf("removing www changed the suffix: %v", s.prof.Rules)
+	}
+}
+
 func TestRuleLists(t *testing.T) {
 	body := "DOMAIN-SUFFIX,openai.com\nDOMAIN-SUFFIX,anthropic.com\nUSER-AGENT,x\n"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
